@@ -10,6 +10,8 @@ export interface PanelUser {
 export interface PanelProduct {
   id: number;
   name: string;
+  /** The product's code in the panel's development endpoints, such as `G` for CulqiOnline. */
+  alias: string;
   /** Null for a product with no online checkout, such as QR Culqi. */
   publicKey: string | null;
   productType: { id: number; name: string; alias: string };

@@ -27,6 +27,9 @@ const USAGE = `culqi: culqipanel and the Culqi test environment from the termina
   culqi disputes              disputes in a period
   culqi links                 payment links
   culqi summary               the Resumen charts
+  culqi keys                  public keys and masked secret keys
+  culqi logs [operations]     what the API keys received, with each response
+                              ([--operation ID] [--from] [--to]; ids come from: culqi logs operations)
   culqi webhooks              webhooks set up for the merchants
   culqi webhooks events       the events a webhook can listen to
   culqi webhooks add EVENT URL --merchant TEXT
@@ -100,6 +103,7 @@ function parse(argv: string[]) {
       card: { type: "string" },
       manual: { type: "boolean" },
       reason: { type: "string" },
+      operation: { type: "string" },
       description: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -330,6 +334,20 @@ async function command(
         period: values.period,
         merchantIds: await ids(),
       });
+    case "keys":
+      return panel.apiKeys({ merchantIds: await ids() });
+    case "logs": {
+      const options = {
+        ...period,
+        merchantIds: await ids(),
+        page,
+        size,
+      };
+      if (positionals[0] === "operations") {
+        return panel.apiLogOperations(options.merchantIds);
+      }
+      return panel.apiLogs({ ...options, operation: values.operation });
+    }
     case "webhooks":
       return webhooks(panel, positionals, await ids());
     case "get":

@@ -33,6 +33,7 @@ const organization = {
         {
           id: 3,
           name: "CulqiLink",
+          alias: "L",
           publicKey: "pk_live_fake",
           productType: { id: 3, name: "CulqiLink", alias: "link" },
         },
@@ -48,6 +49,7 @@ const organization = {
         {
           id: 1,
           name: "CulqiFull",
+          alias: "F",
           publicKey: null,
           productType: { id: 1, name: "CulqiFull", alias: "full" },
         },
@@ -468,6 +470,77 @@ describe("webhooks", () => {
     await expect(panel.deleteWebhook("1")).rejects.toThrow(
       "No webhook has the id 1",
     );
+  });
+});
+
+describe("API logs and keys", () => {
+  const logRow = {
+    id: "log-1",
+    method: "POST",
+    path: "/v2/charges",
+    responseCode: 400,
+    response: '{"merchant_message":"Tarjeta rechazada"}',
+    requestHeaders: '{"Authorization":"Bearer sk_test_secret"}',
+    responseHeaders: "{}",
+    merchantKey: "sk_test_secret",
+  };
+
+  it("lists what the API received without headers or keys", async () => {
+    const { fetcher, calls } = fakePanel({
+      [`POST ${PANEL}/development/api-logs`]: ok({
+        data: [logRow],
+        paging: { limit: 10, totalItems: 1, currentPage: 1, totalPage: 1 },
+      }),
+    });
+    const { panel } = panelWith(fetcher);
+    const page = await panel.apiLogs({
+      from: "2026-12-18",
+      to: "2026-12-18",
+      merchantIds: ["200000000116951"],
+      operation: "73",
+    });
+    expect(JSON.stringify(page)).not.toContain("sk_test_secret");
+    expect(page.rows).toEqual([
+      {
+        id: "log-1",
+        method: "POST",
+        path: "/v2/charges",
+        responseCode: 400,
+        response: '{"merchant_message":"Tarjeta rechazada"}',
+      },
+    ]);
+    expect(calls.at(-1)?.body).toEqual({
+      startDate: String(Date.parse("2026-12-18T05:00:00Z") / 1000),
+      endDate: String(Date.parse("2026-12-19T04:59:59Z") / 1000),
+      merchantIds: ["200000000116951"],
+      page: 1,
+      pageSize: 10,
+      productId: ["link"],
+      operationType: "73",
+    });
+  });
+
+  it("asks for each product's keys with the product's alias", async () => {
+    const { fetcher, calls } = fakePanel({
+      [`POST ${PANEL}/gc/development/api-keys`]: ok({
+        publicKey: "pk_live_fake",
+        privateApiKey: { privateKey: "sk_live_****" },
+      }),
+    });
+    const { panel } = panelWith(fetcher);
+    const keys = await panel.apiKeys();
+    expect(calls.at(-1)?.body).toEqual({
+      merchantIds: ["200000000116951"],
+      productTypeCode: "L",
+    });
+    expect(keys).toEqual([
+      {
+        merchant: "CICAT-SALUD",
+        product: "CulqiLink",
+        publicKey: "pk_live_fake",
+        privateApiKey: { privateKey: "sk_live_****" },
+      },
+    ]);
   });
 });
 

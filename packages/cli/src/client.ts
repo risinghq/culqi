@@ -74,6 +74,31 @@ export interface WebhookInput {
   authentication?: { username: string; password: string };
 }
 
+export interface ApiLogOptions extends Period {
+  merchantIds?: string[];
+  /** The id of an operation from `apiLogOperations`, such as `73`. The name does not filter. */
+  operation?: string;
+  page?: number;
+  size?: number;
+}
+
+export interface ApiLogPage {
+  paging: {
+    limit: number;
+    totalItems: number;
+    currentPage: number;
+    totalPage: number;
+  };
+  rows: Record<string, unknown>[];
+}
+
+/** Log fields that carry the merchant's secret key or the caller's headers. */
+const LOG_SECRET_FIELDS = new Set([
+  "requestHeaders",
+  "responseHeaders",
+  "merchantKey",
+]);
+
 function splitEvent(event: string): [string, string, string] {
   const parts = event.split(".");
   const [resource, action, result] = parts;
@@ -435,6 +460,75 @@ export class CulqiPanel {
         productType: row.productType,
       },
     });
+  }
+
+  /**
+   * What the merchants' API keys received: one row per call with its request
+   * and response. Headers and keys are left out, so a row is safe to print.
+   */
+  async apiLogs(options: ApiLogOptions): Promise<ApiLogPage> {
+    const { hierarchyId, merchantIds } = await this.scope(options.merchantIds);
+    const merchants = (await this.merchants()).filter((merchant) =>
+      merchantIds.includes(merchant.merchantId),
+    );
+    const page = await this.request<{
+      data: Record<string, unknown>[];
+      paging: ApiLogPage["paging"];
+    }>("POST", "/development/api-logs", {
+      hierarchyId,
+      body: {
+        startDate: String(epochSeconds(options.from, "00:00:00")),
+        endDate: String(epochSeconds(options.to, "23:59:59")),
+        merchantIds,
+        page: options.page ?? 1,
+        pageSize: options.size ?? 10,
+        productId: [webhookProduct(merchants[0])],
+        ...(options.operation && { operationType: options.operation }),
+      },
+    });
+    return {
+      paging: page.paging,
+      rows: page.data.map((row) =>
+        Object.fromEntries(
+          Object.entries(row).filter(([name]) => !LOG_SECRET_FIELDS.has(name)),
+        ),
+      ),
+    };
+  }
+
+  /** The operations the logs can be filtered by, each with its numeric id. */
+  async apiLogOperations(merchantIds?: string[]): Promise<unknown> {
+    const scope = await this.scope(merchantIds);
+    return this.request("GET", "/development/api-logs/operations", {
+      hierarchyId: scope.hierarchyId,
+      query: { merchantIds: scope.merchantIds.join(",") },
+    });
+  }
+
+  /** The public key and the masked secret key of each product that has keys. */
+  async apiKeys(options: { merchantIds?: string[] } = {}): Promise<unknown[]> {
+    const { hierarchyId, merchantIds } = await this.scope(options.merchantIds);
+    const merchants = (await this.merchants()).filter((merchant) =>
+      merchantIds.includes(merchant.merchantId),
+    );
+    const keys = merchants.flatMap((merchant) =>
+      merchant.products
+        .filter((product) => product.publicKey)
+        .map((product) => ({ merchant, product })),
+    );
+    return Promise.all(
+      keys.map(async ({ merchant, product }) => ({
+        merchant: merchant.name,
+        product: product.name,
+        ...(await this.request<object>("POST", "/gc/development/api-keys", {
+          hierarchyId,
+          body: {
+            merchantIds: [merchant.merchantId],
+            productTypeCode: product.alias,
+          },
+        })),
+      })),
+    );
   }
 
   /** The panel's Resumen charts for the merchants. */
