@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "build": "bun run --filter '*' build",
+    "binary": "bun build --compile packages/cli/src/bin.ts --outfile dist/culqi",
     "check": "bun run secrets && bun run build && bun run lint && bun run typecheck && bun run test",
     "secrets": "gitleaks git --no-banner --redact",
     "lint": "oxlint --deny-warnings && oxfmt --check",
