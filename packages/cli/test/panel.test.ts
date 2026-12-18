@@ -473,6 +473,97 @@ describe("webhooks", () => {
   });
 });
 
+describe("payment links", () => {
+  const methods = [
+    { slug: "cardSlug", name: "Tarjeta", alias: "tarjeta", type: "card" },
+    { slug: "yapeSlug", name: "Yape", alias: "yape", type: "yape" },
+  ];
+  const info = { code: "ABC123", slug: "lnk_live_x" };
+
+  it("creates a link in the panel's units, then shows and turns it off and on", async () => {
+    const { fetcher, calls } = fakePanel({
+      [`GET ${PANEL}/payment-links/payment-methods`]: ok(methods),
+      [`POST ${PANEL}/payment-links`]: ok([{ code: "ABC123" }]),
+      [`GET ${PANEL}/payment-links/info/ABC123`]: ok(info),
+      [`GET ${PANEL}/payment-links/detail/lnk_live_x`]: ok({ sales: [] }),
+      [`DELETE ${PANEL}/payment-links`]: ok({ message: "ok" }),
+      [`PATCH ${PANEL}/payment-links/activate`]: ok({ message: "ok" }),
+    });
+    const { panel } = panelWith(fetcher);
+    const merchantId = "200000000116951";
+
+    await panel.createLink({
+      merchantId,
+      concept: "Prueba tecnica",
+      amount: 7,
+      uses: 1,
+      expires: "2026-12-19 14:00",
+      methods: ["card", "yape"],
+    });
+    expect(calls.at(-1)?.body).toEqual({
+      isOpenAmount: false,
+      amount: 700,
+      concept: "Prueba tecnica",
+      unlimitedUses: false,
+      limitUses: 1,
+      publicKeys: ["pk_live_fake"],
+      currency: "PEN",
+      expirationTime: "2026-12-19 14:00:00.000",
+      paymentMethods: ["cardSlug", "yapeSlug"],
+      maxFeesNumber: 0,
+      merchantIds: [merchantId],
+    });
+
+    await panel.createLink({ merchantId, concept: "Monto libre" });
+    expect(calls.at(-1)?.body).toMatchObject({
+      isOpenAmount: true,
+      amount: 0,
+      unlimitedUses: true,
+      limitUses: 0,
+      paymentMethods: ["cardSlug"],
+    });
+    expect(calls.at(-1)?.body).not.toHaveProperty("expirationTime");
+
+    const shown = await panel.link("ABC123", merchantId);
+    expect(shown).toEqual({ info, detail: { sales: [] } });
+    const detail = calls.at(-1);
+    expect(Object.fromEntries(detail?.url.searchParams ?? [])).toEqual({
+      publicKeys: "pk_live_fake",
+      merchantId,
+    });
+
+    const off = {
+      linkSlug: "lnk_live_x",
+      publicKey: "pk_live_fake",
+      merchantIds: [merchantId],
+    };
+    await panel.setLinkActive("ABC123", merchantId, false);
+    expect(calls.at(-1)).toMatchObject({ method: "DELETE", body: off });
+    await panel.setLinkActive("ABC123", merchantId, true);
+    expect(calls.at(-1)).toMatchObject({ method: "PATCH", body: off });
+  });
+
+  it("refuses an unknown payment method and a merchant without CulqiLink", async () => {
+    const { fetcher } = fakePanel({
+      [`GET ${PANEL}/payment-links/payment-methods`]: ok(methods),
+    });
+    const { panel } = panelWith(fetcher);
+    await expect(
+      panel.createLink({
+        merchantId: "200000000116951",
+        concept: "Prueba tecnica",
+        methods: ["cheque"],
+      }),
+    ).rejects.toThrow('Unknown payment method "cheque". Use: tarjeta, yape');
+    await expect(
+      panel.createLink({
+        merchantId: "200000000115116",
+        concept: "Prueba tecnica",
+      }),
+    ).rejects.toThrow("need a merchant with the CulqiLink product");
+  });
+});
+
 describe("API logs and keys", () => {
   const logRow = {
     id: "log-1",

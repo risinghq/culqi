@@ -26,6 +26,13 @@ const USAGE = `culqi: culqipanel and the Culqi test environment from the termina
   culqi payouts               deposits (abonos) and commission in a period
   culqi disputes              disputes in a period
   culqi links                 payment links
+  culqi links options         statuses, payment methods and amount limits
+  culqi links show CODE       one link and its sales
+  culqi links create --concept TEXT [--amount SOLES] [--uses N] [--expires "YYYY-MM-DD HH:MM"]
+                              [--methods card,yape,...] [--currency PEN|USD]
+                              make a payable link (live: it takes real money)
+  culqi links activate CODE   turn a link on
+  culqi links deactivate CODE turn a link off
   culqi summary               the Resumen charts
   culqi keys                  public keys and masked secret keys
   culqi logs [operations]     what the API keys received, with each response
@@ -57,6 +64,7 @@ Options:
   --from YYYY-MM-DD   first day, Lima time (default: 30 days ago)
   --to YYYY-MM-DD     last day, Lima time (default: today)
   --merchant TEXT     only merchants whose name or id contains TEXT
+                      (links: the one merchant with CulqiLink, if you leave it out)
   --all               sales: follow every page
   --page N, --size N  page number; size is 10, 15, 25, 50 or 100
   --period NAME       summary: last_7_days, last_30_days, ...
@@ -104,6 +112,11 @@ function parse(argv: string[]) {
       manual: { type: "boolean" },
       reason: { type: "string" },
       operation: { type: "string" },
+      concept: { type: "string" },
+      uses: { type: "string" },
+      expires: { type: "string" },
+      methods: { type: "string" },
+      currency: { type: "string" },
       description: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
@@ -283,6 +296,77 @@ async function webhooks(
   }
 }
 
+async function linkMerchant(
+  panel: CulqiPanel,
+  ids: string[] | undefined,
+): Promise<string> {
+  const withLinks = (await panel.merchants())
+    .filter((merchant) =>
+      merchant.products.some((product) => product.name === "CulqiLink"),
+    )
+    .map((merchant) => merchant.merchantId)
+    .filter((id) => !ids || ids.includes(id));
+  if (withLinks.length !== 1 || !withLinks[0]) {
+    throw new UsageError(
+      withLinks.length === 0
+        ? "No merchant has the CulqiLink product. The test environment has none."
+        : "More than one merchant has payment links: pick one with --merchant.",
+    );
+  }
+  return withLinks[0];
+}
+
+function positiveInteger(name: string, text: string | undefined) {
+  if (text === undefined) return undefined;
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new UsageError(`--${name} must be a whole number of 1 or more`);
+  }
+  return value;
+}
+
+async function links(
+  panel: CulqiPanel,
+  positionals: string[],
+  values: ReturnType<typeof parse>["values"],
+  ids: string[] | undefined,
+) {
+  const [action, code] = positionals;
+  if (!action) return panel.links({ merchantIds: ids });
+  const merchantId = await linkMerchant(panel, ids);
+  switch (action) {
+    case "options":
+      return panel.linkOptions(merchantId);
+    case "show":
+    case "activate":
+    case "deactivate": {
+      if (!code)
+        throw new UsageError(`culqi links ${action} needs a link code`);
+      if (action === "show") return panel.link(code, merchantId);
+      return panel.setLinkActive(code, merchantId, action === "activate");
+    }
+    case "create": {
+      if (!values.concept)
+        throw new UsageError("culqi links create needs --concept");
+      const currency = values.currency ?? "PEN";
+      if (currency !== "PEN" && currency !== "USD") {
+        throw new UsageError("--currency must be PEN or USD");
+      }
+      return panel.createLink({
+        merchantId,
+        concept: values.concept,
+        amount: values.amount ? toCents(values.amount) / 100 : undefined,
+        currency,
+        uses: positiveInteger("uses", values.uses),
+        expires: values.expires,
+        methods: values.methods?.split(","),
+      });
+    }
+    default:
+      throw new UsageError(`Unknown links command "${action}"`);
+  }
+}
+
 async function command(
   name: string,
   positionals: string[],
@@ -330,7 +414,7 @@ async function command(
         size,
       });
     case "links":
-      return panel.links({ merchantIds: await ids() });
+      return links(panel, positionals, values, await ids());
     case "summary":
       return panel.summary({
         period: values.period,

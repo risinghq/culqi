@@ -75,11 +75,35 @@ as declined with the reason in `message`.
 A cash order cannot be paid in the test environment: its payment page does not
 exist there. The order stays `Pendiente`.
 
-Culqi has no product catalog. Payment links exist only on a CulqiLink merchant
-and are not available in the test environment.
+Culqi has no product catalog. Payment links exist only on a CulqiLink merchant.
+The test panel has none, so every `links` command fails there.
+
+## Payment links
+
+```sh
+culqi links options                            # methods, statuses, amount limits
+culqi links create --concept "Curso" --amount 7 --uses 1 \
+  --expires "2026-12-20 14:00" --methods card,yape
+culqi links show CODE                          # the link and its sales
+culqi links deactivate CODE                    # and `activate` to turn it back on
+```
+
+`create` prints the public URL. A live link is payable by anyone with the URL
+and moves real money. A test link must be single-use, expire soon and be turned
+off right after. `--amount` is in soles; leave it out for an open amount.
+`--uses` is the use limit; leave it out for unlimited. `--methods` takes the
+names from `links options` (default `card`).
+
+The panel refuses an expiry only a few hours ahead with a generic 400. Use a
+date on a later day.
+
+## Webhooks, API keys and logs
+
+`culqi webhooks` lists, adds and removes webhooks. `culqi keys` shows public
+keys and masked secret keys. `culqi logs` shows what the keys received. The CLI
+never renews a key.
 
 ## Boundary
 
-The panel's API is not public and may change. The CLI cannot reveal API keys,
-create merchants, generate RSA keys or register webhooks. Those need the panel
-page.
+The panel's API is not public and may change. The CLI cannot reveal a full
+secret key, create merchants or generate RSA keys. Those need the panel page.

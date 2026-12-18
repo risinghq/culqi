@@ -122,6 +122,52 @@ function webhookProduct(merchant: PanelMerchant | undefined): string {
   );
 }
 
+export interface LinkInput {
+  merchantId: string;
+  /** What the payer sees, 5 to 50 characters. */
+  concept: string;
+  /** In soles or dollars. Leave out to let the payer type the amount. */
+  amount?: number;
+  currency?: "PEN" | "USD";
+  /** How many payments the link takes. Leave out for no limit. */
+  uses?: number;
+  /** `YYYY-MM-DD HH:MM`, Lima time. The panel refuses one a few minutes away. */
+  expires?: string;
+  /** Names, aliases or slugs from `linkOptions`. Default: card. */
+  methods?: string[];
+}
+
+interface LinkScope {
+  hierarchyId: string;
+  merchantId: string;
+  publicKey: string;
+}
+
+interface LinkPaymentMethod {
+  slug: string;
+  name: string;
+  alias: string;
+  type: string;
+}
+
+function paymentMethodSlug(methods: LinkPaymentMethod[], name: string): string {
+  const wanted = name.toLowerCase();
+  const method = methods.find(
+    (candidate) =>
+      candidate.slug === name ||
+      candidate.alias.toLowerCase() === wanted ||
+      candidate.type.toLowerCase() === wanted,
+  );
+  if (!method) {
+    const known = methods.map((candidate) => candidate.alias).join(", ");
+    throw new PanelError(
+      400,
+      `Unknown payment method "${name}". Use: ${known}`,
+    );
+  }
+  return method.slug;
+}
+
 export interface Period {
   /** First day, `YYYY-MM-DD`, Lima time. */
   from: string;
@@ -394,6 +440,117 @@ export class CulqiPanel {
         publicKeys,
         merchantIds,
       },
+    });
+  }
+
+  /** What a link can be made with: statuses, payment methods and the merchant's amount limits. */
+  async linkOptions(merchantId: string): Promise<unknown> {
+    const { hierarchyId, merchantId: id } = await this.linkScope(merchantId);
+    const [statuses, paymentMethods, amountLimits] = await Promise.all([
+      this.request("GET", "/payment-links/status", { hierarchyId }),
+      this.paymentMethods(hierarchyId),
+      this.request("GET", "/payment-links/deduction-rules", {
+        hierarchyId,
+        query: { merchantIds: id },
+      }),
+    ]);
+    return { statuses, paymentMethods, amountLimits };
+  }
+
+  /** One link by code or slug, with the sales it received. */
+  async link(codeOrSlug: string, merchantId: string): Promise<unknown> {
+    const scope = await this.linkScope(merchantId);
+    const info = await this.linkInfo(codeOrSlug, scope);
+    const detail = await this.request(
+      "GET",
+      `/payment-links/detail/${info.slug}`,
+      {
+        hierarchyId: scope.hierarchyId,
+        query: { publicKeys: scope.publicKey, merchantId: scope.merchantId },
+      },
+    );
+    return { info, detail };
+  }
+
+  /**
+   * Creates a payable link and returns its code, slug and URL. A live link
+   * takes real money, so give it an expiry and a use limit.
+   */
+  async createLink(input: LinkInput): Promise<unknown> {
+    const scope = await this.linkScope(input.merchantId);
+    const methods = await this.paymentMethods(scope.hierarchyId);
+    return this.request("POST", "/payment-links", {
+      hierarchyId: scope.hierarchyId,
+      body: {
+        isOpenAmount: input.amount === undefined,
+        amount: input.amount === undefined ? 0 : Math.round(input.amount * 100),
+        concept: input.concept,
+        unlimitedUses: input.uses === undefined,
+        limitUses: input.uses ?? 0,
+        publicKeys: [scope.publicKey],
+        currency: input.currency ?? "PEN",
+        ...(input.expires && { expirationTime: `${input.expires}:00.000` }),
+        paymentMethods: (input.methods ?? ["card"]).map((name) =>
+          paymentMethodSlug(methods, name),
+        ),
+        maxFeesNumber: 0,
+        merchantIds: [scope.merchantId],
+      },
+    });
+  }
+
+  /** Turns a link on or off. An inactive link answers payers with an error page. */
+  async setLinkActive(
+    codeOrSlug: string,
+    merchantId: string,
+    active: boolean,
+  ): Promise<unknown> {
+    const scope = await this.linkScope(merchantId);
+    const info = await this.linkInfo(codeOrSlug, scope);
+    return this.request(
+      active ? "PATCH" : "DELETE",
+      active ? "/payment-links/activate" : "/payment-links",
+      {
+        hierarchyId: scope.hierarchyId,
+        body: {
+          linkSlug: info.slug,
+          publicKey: scope.publicKey,
+          merchantIds: [scope.merchantId],
+        },
+      },
+    );
+  }
+
+  private async linkScope(merchantId: string): Promise<LinkScope> {
+    const { hierarchyId, merchantIds } = await this.scope([merchantId]);
+    const merchant = (await this.merchants()).find((candidate) =>
+      merchantIds.includes(candidate.merchantId),
+    );
+    const publicKey = merchant?.products.find(
+      (product) => product.name === "CulqiLink",
+    )?.publicKey;
+    if (!merchant || !publicKey) {
+      throw new PanelError(
+        400,
+        "Payment links need a merchant with the CulqiLink product. The test environment has none.",
+      );
+    }
+    return { hierarchyId, merchantId: merchant.merchantId, publicKey };
+  }
+
+  private linkInfo(
+    codeOrSlug: string,
+    scope: LinkScope,
+  ): Promise<{ slug: string }> {
+    return this.request("GET", `/payment-links/info/${codeOrSlug}`, {
+      hierarchyId: scope.hierarchyId,
+      query: { merchantIds: scope.merchantId },
+    });
+  }
+
+  private paymentMethods(hierarchyId: string): Promise<LinkPaymentMethod[]> {
+    return this.request("GET", "/payment-links/payment-methods", {
+      hierarchyId,
     });
   }
 
