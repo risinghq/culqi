@@ -31,6 +31,8 @@ const USAGE = `culqi: culqipanel and the Culqi test environment from the termina
   culqi links create --concept TEXT [--amount SOLES] [--uses N] [--expires "YYYY-MM-DD HH:MM"]
                               [--methods card,yape,...] [--currency PEN|USD]
                               make a payable link (live: it takes real money)
+  culqi links edit CODE [--uses N] [--expires "YYYY-MM-DD HH:MM"] [--methods card,yape,...]
+                              change a link (concept and amount cannot change)
   culqi links activate CODE   turn a link on
   culqi links deactivate CODE turn a link off
   culqi summary               the Resumen charts
@@ -344,6 +346,14 @@ async function links(
         throw new UsageError(`culqi links ${action} needs a link code`);
       if (action === "show") return panel.link(code, merchantId);
       return panel.setLinkActive(code, merchantId, action === "activate");
+    }
+    case "edit": {
+      if (!code) throw new UsageError("culqi links edit needs a link code");
+      return panel.editLink(code, merchantId, {
+        uses: positiveInteger("uses", values.uses),
+        expires: values.expires,
+        methods: values.methods?.split(","),
+      });
     }
     case "create": {
       if (!values.concept)

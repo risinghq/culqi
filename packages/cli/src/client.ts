@@ -131,10 +131,64 @@ export interface LinkInput {
   currency?: "PEN" | "USD";
   /** How many payments the link takes. Leave out for no limit. */
   uses?: number;
-  /** `YYYY-MM-DD HH:MM`, Lima time. The panel refuses one a few minutes away. */
+  /**
+   * `YYYY-MM-DD HH:MM`, Lima time. The panel refuses an expiry less than five
+   * hours away: it compares this wall-clock time with UTC.
+   */
   expires?: string;
   /** Names, aliases or slugs from `linkOptions`. Default: card. */
   methods?: string[];
+}
+
+/** What a link lets you change. Concept, amount and currency stay as made. */
+export interface LinkChanges {
+  uses?: number;
+  expires?: string;
+  methods?: string[];
+}
+
+interface LinkDetail {
+  concept: string;
+  amount: string;
+  currencyISO: "PEN" | "USD";
+  isOpenAmount: boolean;
+  limitUses: string;
+  expirationTime?: string;
+  maxFeesNumber: number;
+  paymentMethods: { slug: string }[];
+}
+
+const LIMA_OFFSET_MS = 5 * 60 * 60 * 1000;
+
+/**
+ * The panel answers a generic 400 when the expiry's wall time is not after the
+ * current UTC time, which is five hours ahead in Lima. Say so before the call.
+ */
+function assertExpiry(expires: string | undefined, now: number) {
+  if (expires === undefined) return;
+  const wall = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(expires)
+    ? Date.parse(`${expires.replace(" ", "T")}:00Z`)
+    : Number.NaN;
+  if (Number.isNaN(wall)) {
+    throw new PanelError(
+      400,
+      'An expiry looks like "2026-12-20 14:00" (Lima).',
+    );
+  }
+  if (wall <= now) {
+    throw new PanelError(
+      400,
+      "The panel refuses an expiry less than 5 hours ahead. Pick a later time.",
+    );
+  }
+}
+
+/** The panel's request wants Lima wall time; its records carry UTC. */
+function limaWallTime(utc: string): string {
+  return new Date(Date.parse(utc) - LIMA_OFFSET_MS)
+    .toISOString()
+    .replace("T", " ")
+    .replace("Z", "");
 }
 
 interface LinkScope {
@@ -473,10 +527,59 @@ export class CulqiPanel {
   }
 
   /**
+   * Changes a link's use limit, expiry or payment methods. The panel ignores a
+   * changed concept, amount or currency, so the call sends the current ones.
+   */
+  async editLink(
+    codeOrSlug: string,
+    merchantId: string,
+    changes: LinkChanges,
+  ): Promise<unknown> {
+    assertExpiry(changes.expires, this.now());
+    const scope = await this.linkScope(merchantId);
+    const info = await this.linkInfo(codeOrSlug, scope);
+    const detail = await this.request<LinkDetail>(
+      "GET",
+      `/payment-links/detail/${info.slug}`,
+      {
+        hierarchyId: scope.hierarchyId,
+        query: { publicKeys: scope.publicKey, merchantId: scope.merchantId },
+      },
+    );
+    const methods = changes.methods
+      ? await this.paymentMethods(scope.hierarchyId)
+      : [];
+    const uses = changes.uses ?? Number(detail.limitUses);
+    const expiration = changes.expires
+      ? `${changes.expires}:00.000`
+      : detail.expirationTime && limaWallTime(detail.expirationTime);
+    return this.request("PUT", "/payment-links", {
+      hierarchyId: scope.hierarchyId,
+      body: {
+        linkSlug: info.slug,
+        isOpenAmount: detail.isOpenAmount,
+        amount: Number(detail.amount),
+        concept: detail.concept,
+        unlimitedUses: uses === 0,
+        limitUses: uses,
+        publicKeys: [scope.publicKey],
+        currency: detail.currencyISO,
+        ...(expiration && { expirationTime: expiration }),
+        paymentMethods: changes.methods
+          ? changes.methods.map((name) => paymentMethodSlug(methods, name))
+          : detail.paymentMethods.map((method) => method.slug),
+        maxFeesNumber: detail.maxFeesNumber,
+        merchantIds: [scope.merchantId],
+      },
+    });
+  }
+
+  /**
    * Creates a payable link and returns its code, slug and URL. A live link
    * takes real money, so give it an expiry and a use limit.
    */
   async createLink(input: LinkInput): Promise<unknown> {
+    assertExpiry(input.expires, this.now());
     const scope = await this.linkScope(input.merchantId);
     const methods = await this.paymentMethods(scope.hierarchyId);
     return this.request("POST", "/payment-links", {

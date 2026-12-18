@@ -543,6 +543,65 @@ describe("payment links", () => {
     expect(calls.at(-1)).toMatchObject({ method: "PATCH", body: off });
   });
 
+  it("edits uses and expiry from the stored link, converting UTC back to Lima time", async () => {
+    const detail = {
+      concept: "Prueba tecnica",
+      amount: "700",
+      currencyISO: "PEN",
+      isOpenAmount: false,
+      limitUses: "1",
+      expirationTime: "2026-12-20T19:00:00.000Z",
+      maxFeesNumber: 0,
+      paymentMethods: [{ slug: "cardSlug" }],
+    };
+    const { fetcher, calls } = fakePanel({
+      [`GET ${PANEL}/payment-links/info/ABC123`]: ok(info),
+      [`GET ${PANEL}/payment-links/detail/lnk_live_x`]: ok(detail),
+      [`PUT ${PANEL}/payment-links`]: ok(info),
+    });
+    const { panel } = panelWith(fetcher);
+    const merchantId = "200000000116951";
+
+    await panel.editLink("ABC123", merchantId, { uses: 2 });
+    expect(calls.at(-1)).toMatchObject({
+      method: "PUT",
+      body: {
+        linkSlug: "lnk_live_x",
+        amount: 700,
+        concept: "Prueba tecnica",
+        limitUses: 2,
+        unlimitedUses: false,
+        expirationTime: "2026-12-20 14:00:00.000",
+        paymentMethods: ["cardSlug"],
+        merchantIds: [merchantId],
+      },
+    });
+
+    await panel.editLink("ABC123", merchantId, { expires: "2026-12-22 09:30" });
+    expect(calls.at(-1)?.body).toMatchObject({
+      limitUses: 1,
+      expirationTime: "2026-12-22 09:30:00.000",
+    });
+  });
+
+  it("refuses an expiry less than five hours ahead before calling the panel", async () => {
+    const { fetcher, calls } = fakePanel({});
+    const { panel } = panelWith(fetcher);
+    const merchantId = "200000000116951";
+    // NOW is 12:00 in Lima, 17:00 UTC: the wall time must be after 17:00.
+    await expect(
+      panel.createLink({
+        merchantId,
+        concept: "x",
+        expires: "2026-12-18 16:59",
+      }),
+    ).rejects.toThrow("less than 5 hours ahead");
+    await expect(
+      panel.editLink("ABC123", merchantId, { expires: "tomorrow" }),
+    ).rejects.toThrow("looks like");
+    expect(calls).toEqual([]);
+  });
+
   it("refuses an unknown payment method and a merchant without CulqiLink", async () => {
     const { fetcher } = fakePanel({
       [`GET ${PANEL}/payment-links/payment-methods`]: ok(methods),

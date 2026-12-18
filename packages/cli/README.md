@@ -85,6 +85,7 @@ culqi links options                            # methods, statuses, amount limit
 culqi links create --concept "Curso" --amount 7 --uses 1 \
   --expires "2026-12-20 14:00" --methods card,yape
 culqi links show CODE                          # the link and its sales
+culqi links edit CODE --uses 2 --expires "2026-12-22 09:30"
 culqi links deactivate CODE                    # and `activate` to turn it back on
 ```
 
@@ -92,10 +93,13 @@ culqi links deactivate CODE                    # and `activate` to turn it back 
 and moves real money. A test link must be single-use, expire soon and be turned
 off right after. `--amount` is in soles; leave it out for an open amount.
 `--uses` is the use limit; leave it out for unlimited. `--methods` takes the
-names from `links options` (default `card`).
+names from `links options` (default `card`). `--currency USD` makes a dollar
+link; the minimum is exclusive (USD 3.01, S/ 6 to 3300).
 
-The panel refuses an expiry only a few hours ahead with a generic 400. Use a
-date on a later day.
+The panel refuses an expiry less than five hours ahead with a generic 400: it
+compares the Lima wall time with UTC now. The CLI checks this first. `edit`
+changes the use limit, the expiry and the methods. The panel ignores a new
+concept or amount, so make a new link for those.
 
 ## Webhooks, API keys and logs
 
