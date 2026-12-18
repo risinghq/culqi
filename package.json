@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "build": "bun run --filter '*' build",
-    "check": "bun run secrets && bun run lint && bun run typecheck && bun run test && bun run build",
+    "check": "bun run secrets && bun run lint && bun run build && bun run typecheck && bun run test",
     "secrets": "gitleaks git --no-banner --redact",
     "lint": "oxlint --deny-warnings && oxfmt --check",
     "fix": "oxlint --fix && oxfmt",
