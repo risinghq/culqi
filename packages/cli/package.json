@@ -1,0 +1,29 @@
+{
+  "name": "@risinghq/culqi-cli",
+  "version": "0.0.1",
+  "description": "Read culqipanel from the terminal with the panel's own login: sales, deposits, disputes and payment links, no browser.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/risinghq/culqi.git",
+    "directory": "packages/cli"
+  },
+  "bin": {
+    "culqi": "dist/bin.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "tsdown"
+  }
+}

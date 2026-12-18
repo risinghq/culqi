@@ -1,0 +1,26 @@
+{
+  "name": "@risinghq/culqi",
+  "version": "0.0.1",
+  "description": "Client for the Culqi payments API: charges, refunds, orders, subscriptions, links and the account statement. Runs on Node, Bun and Cloudflare Workers.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/risinghq/culqi.git",
+    "directory": "packages/culqi"
+  },
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown",
+    "prepack": "tsdown"
+  }
+}

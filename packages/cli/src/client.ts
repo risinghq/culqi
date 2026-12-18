@@ -1,0 +1,345 @@
+import {
+  PANEL_API,
+  PanelAuthError,
+  errorMessage,
+  signIn,
+  tokenExpiry,
+  type PanelSession,
+} from "./auth";
+import type { Fetcher } from "./http";
+import type {
+  Organization,
+  PanelMerchant,
+  PanelPage,
+  PanelUser,
+} from "./types";
+
+const EXPIRY_MARGIN_MS = 60_000;
+/** The panel's own clock: Culqi's merchants are in Lima, UTC-5 all year. */
+const LIMA = "-05:00";
+
+export interface PanelOptions {
+  session: PanelSession;
+  /**
+   * Signs in again when the token expired or the panel refused it. Without
+   * it, an expired session throws a PanelAuthError.
+   */
+  renew?: () => Promise<PanelSession>;
+  /** Called whenever the session changed, so the caller can save it. */
+  onSession?: (session: PanelSession) => void | Promise<void>;
+  /** `live` is the production panel, `test` the "Panel pruebas (DEVS)" one. */
+  env?: "live" | "test";
+  fetcher?: Fetcher;
+  now?: () => number;
+}
+
+/** The panel answered with an error. `status` is the HTTP status. */
+export class PanelError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "PanelError";
+    this.status = status;
+  }
+}
+
+export interface Period {
+  /** First day, `YYYY-MM-DD`, Lima time. */
+  from: string;
+  /** Last day, `YYYY-MM-DD`, Lima time. */
+  to: string;
+}
+
+export interface ListOptions extends Period {
+  /** Merchant ids (`200000...`). Default: every merchant of the organization. */
+  merchantIds?: string[];
+  /** 1-based page. */
+  page?: number;
+  /** One of 10, 15, 25, 50, 100. */
+  size?: 10 | 15 | 25 | 50 | 100;
+}
+
+interface Envelope<T> {
+  success: boolean;
+  data?: T;
+  errors?: Parameters<typeof errorMessage>[0];
+  meta?: { accessToken?: string };
+}
+
+function epochSeconds(day: string, time: string): number {
+  return Math.floor(Date.parse(`${day}T${time}${LIMA}`) / 1000);
+}
+
+/**
+ * culqipanel's own API, the one the panel web app calls. It reads what the
+ * payments API does not expose: the sales a CulqiLink merchant collected,
+ * deposits, disputes and payment links. It is not documented by Culqi, so
+ * the shapes here come from the live panel and may change without notice.
+ */
+export class CulqiPanel {
+  private session: PanelSession;
+  private readonly fetcher: Fetcher;
+  private readonly now: () => number;
+  private readonly env: "live" | "test";
+  private readonly renew: (() => Promise<PanelSession>) | undefined;
+  private readonly onSession:
+    | ((session: PanelSession) => void | Promise<void>)
+    | undefined;
+  private organizationsCache: Organization[] | undefined;
+
+  constructor(options: PanelOptions) {
+    this.session = options.session;
+    this.fetcher = options.fetcher ?? ((url, init) => fetch(url, init));
+    this.now = options.now ?? Date.now;
+    this.env = options.env ?? "live";
+    this.renew = options.renew;
+    this.onSession = options.onSession;
+  }
+
+  /** Sign in with the panel's email and password. */
+  static async login(
+    email: string,
+    password: string,
+    options: Omit<PanelOptions, "session" | "renew"> = {},
+  ): Promise<CulqiPanel> {
+    const fetcher = options.fetcher ?? ((url, init) => fetch(url, init));
+    const env = options.env ?? "live";
+    const renew = () => signIn(fetcher, email, password, env);
+    const session = await renew();
+    await options.onSession?.(session);
+    return new CulqiPanel({ ...options, session, renew });
+  }
+
+  private async setSession(session: PanelSession) {
+    this.session = session;
+    await this.onSession?.(session);
+  }
+
+  private async signInAgain(): Promise<void> {
+    if (!this.renew) {
+      throw new PanelAuthError("The session expired. Sign in again.");
+    }
+    await this.setSession(await this.renew());
+  }
+
+  private expired(): boolean {
+    const expiry = tokenExpiry(this.session.accessToken);
+    return expiry !== undefined && expiry - EXPIRY_MARGIN_MS <= this.now();
+  }
+
+  private send(
+    method: "GET" | "POST",
+    path: string,
+    options: { body?: unknown; hierarchyId?: string },
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${this.session.accessToken}`,
+      accept: "application/json",
+      "x-culqi-env": this.env,
+      "x-session-id": this.session.sessionId,
+    };
+    if (options.hierarchyId) {
+      headers["merchant-hierarchy-id"] = options.hierarchyId;
+    }
+    if (options.body !== undefined) {
+      headers["content-type"] = "application/json";
+    }
+    return this.fetcher(`${PANEL_API}${path}`, {
+      method,
+      headers,
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  }
+
+  /**
+   * One panel call. Signs in again before the call when the token expired,
+   * and once more when the panel answers 401. The panel may hand back a
+   * fresher token in `meta.accessToken`; the session keeps it.
+   */
+  async request<T>(
+    method: "GET" | "POST",
+    path: string,
+    options: { body?: unknown; hierarchyId?: string } = {},
+  ): Promise<T> {
+    if (this.expired()) await this.signInAgain();
+    let response = await this.send(method, path, options);
+    if (response.status === 401) {
+      await this.signInAgain();
+      response = await this.send(method, path, options);
+    }
+    const text = await response.text();
+    let envelope: Envelope<T> | undefined;
+    try {
+      envelope = JSON.parse(text) as Envelope<T>;
+    } catch {
+      envelope = undefined;
+    }
+    const fresher = envelope?.meta?.accessToken;
+    if (fresher && fresher !== this.session.accessToken) {
+      await this.setSession({ ...this.session, accessToken: fresher });
+    }
+    if (!response.ok || !envelope?.success) {
+      const message =
+        errorMessage(envelope?.errors) ??
+        `The panel answered HTTP ${response.status}`;
+      throw new PanelError(response.status, message);
+    }
+    return envelope.data as T;
+  }
+
+  /** The signed-in user. */
+  me(): Promise<PanelUser> {
+    return this.request("GET", "/user/me");
+  }
+
+  /** Organizations the user can open, each with its merchants. */
+  async organizations(): Promise<Organization[]> {
+    if (!this.organizationsCache) {
+      const data = await this.request<{ merchants: Organization[] }>(
+        "GET",
+        "/gc/merchants",
+      );
+      this.organizationsCache = data.merchants;
+    }
+    return this.organizationsCache;
+  }
+
+  /** Every merchant of every organization, flat. */
+  async merchants(): Promise<PanelMerchant[]> {
+    return (await this.organizations()).flatMap((org) => org.merchants);
+  }
+
+  /** The organization that owns the merchants and the merchant ids to ask for. */
+  private async scope(
+    merchantIds: string[] | undefined,
+  ): Promise<{ hierarchyId: string; merchantIds: string[] }> {
+    const organizations = await this.organizations();
+    const wanted = merchantIds ? new Set(merchantIds) : undefined;
+    const org = organizations.find((candidate) =>
+      candidate.merchants.some(
+        (merchant) => !wanted || wanted.has(merchant.merchantId),
+      ),
+    );
+    if (!org) throw new PanelError(404, "No merchant matches merchantIds.");
+    const ids = org.merchants
+      .map((merchant) => merchant.merchantId)
+      .filter((id) => !wanted || wanted.has(id));
+    return { hierarchyId: String(org.id), merchantIds: ids };
+  }
+
+  /** Sales (charges the merchant collected), newest first. */
+  async sales(options: ListOptions): Promise<PanelPage> {
+    const { hierarchyId, merchantIds } = await this.scope(options.merchantIds);
+    return this.request("POST", "/sales", {
+      hierarchyId,
+      body: {
+        start: options.page ?? 1,
+        size: options.size ?? 100,
+        startDate: epochSeconds(options.from, "00:00:00"),
+        endDate: epochSeconds(options.to, "23:59:59"),
+        merchantIds,
+        // The panel's own filter: every product, paid and not paid.
+        productTypes: await this.productIds(merchantIds),
+        csiList: ["0", "1"],
+      },
+    });
+  }
+
+  /** Every sale in the period, following the pages. */
+  async *allSales(options: ListOptions): AsyncGenerator {
+    const size = options.size ?? 100;
+    for (let page = options.page ?? 1; ; page += 1) {
+      // Pages are read in order: the next one depends on this one's total.
+      // oxlint-disable-next-line no-await-in-loop
+      const result = await this.sales({ ...options, page, size });
+      yield* result.results;
+      if (page * size >= result.meta.total_records) return;
+    }
+  }
+
+  /** Deposits to the merchant's bank account and the commission taken. */
+  async payments(
+    options: Period & { merchantIds?: string[] },
+  ): Promise<unknown> {
+    const { hierarchyId, merchantIds } = await this.scope(options.merchantIds);
+    return this.request("POST", "/gc/payments", {
+      hierarchyId,
+      body: {
+        startDate: options.from,
+        endDate: options.to,
+        merchantIds,
+        currency: "PEN",
+      },
+    });
+  }
+
+  /** Disputes (controversias) opened against the merchant's sales. */
+  async disputes(options: ListOptions): Promise<PanelPage> {
+    const { hierarchyId, merchantIds } = await this.scope(options.merchantIds);
+    return this.request("POST", "/disputes", {
+      hierarchyId,
+      body: {
+        start: options.page ?? 1,
+        size: options.size ?? 100,
+        startDate: options.from,
+        endDate: options.to,
+        merchantIds,
+      },
+    });
+  }
+
+  /** Payment links created in the panel, with how many times each was used. */
+  async links(options: { merchantIds?: string[] } = {}): Promise<unknown> {
+    const { hierarchyId, merchantIds } = await this.scope(options.merchantIds);
+    const merchants = (await this.merchants()).filter((merchant) =>
+      merchantIds.includes(merchant.merchantId),
+    );
+    const publicKeys = merchants.flatMap((merchant) =>
+      merchant.products.flatMap((product) =>
+        product.publicKey ? [product.publicKey] : [],
+      ),
+    );
+    return this.request("POST", "/payment-links/list", {
+      hierarchyId,
+      body: {
+        size: 100,
+        start: 1,
+        startDate: "2019-01-01T00:00:00Z",
+        endDate: new Date(this.now()).toISOString(),
+        publicKeys,
+        merchantIds,
+      },
+    });
+  }
+
+  /** The panel's Resumen charts for the merchants. */
+  async summary(
+    options: { period?: string; merchantIds?: string[] } = {},
+  ): Promise<unknown> {
+    const { hierarchyId, merchantIds } = await this.scope(options.merchantIds);
+    return this.request("POST", "/v1/summary/sales", {
+      hierarchyId,
+      body: {
+        merchantIds,
+        period: options.period ?? "last_7_days",
+        currency: "PEN",
+        productTypes: (await this.productIds(merchantIds)).map(String),
+        metrics: [
+          "sales_trend",
+          "sales_status_distribution",
+          "payment_method_distribution",
+        ],
+      },
+    });
+  }
+
+  private async productIds(merchantIds: string[]): Promise<number[]> {
+    const merchants = await this.merchants();
+    const ids = merchants
+      .filter((merchant) => merchantIds.includes(merchant.merchantId))
+      .flatMap((merchant) => merchant.products.map((product) => product.id));
+    return [...new Set(ids)];
+  }
+}

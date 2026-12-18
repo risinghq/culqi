@@ -1,9 +1,10 @@
 name: release
 
 on:
+  # A tag names the package it releases: culqi-v0.0.2 or cli-v0.0.1.
   push:
-    tags: ["v*"]
-  # A pull request packs the release, so a broken package shows before the
+    tags: ["culqi-v*", "cli-v*"]
+  # A pull request packs both packages, so a broken one shows before the
   # tag. publish --dry-run would fail on any version already on npm.
   pull_request:
 
@@ -26,25 +27,32 @@ jobs:
 
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
 
-      - name: Tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/v')
-        run:
-          test "v$(node -p 'require("./package.json").version')" =
-          "$GITHUB_REF_NAME"
+      - name: Tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          dir="${GITHUB_REF_NAME%%-v*}"
+          version=$(node -p "require('./packages/$dir/package.json').version")
+          test "$GITHUB_REF_NAME" = "$dir-v$version"
 
       - run: bun install --frozen-lockfile
       - run: bun run check
-      # prepack builds dist with tsdown. A version already on
-      # npm is skipped, so a re-run of the tag passes.
+      # prepack builds dist with tsdown. A version already on npm is skipped,
+      # so a re-run of the tag passes.
       - name: Pack without publishing
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        run: npm pack --dry-run
-      - name: Publish to npm
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: ${{ !startsWith(github.ref, 'refs/tags/') }}
         run: |
+          for dir in packages/*; do
+            (cd "$dir" && npm pack --dry-run)
+          done
+      - name: Publish to npm
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          dir="packages/${GITHUB_REF_NAME%%-v*}"
+          cd "$dir"
+          name=$(node -p 'require("./package.json").name')
           version=$(node -p 'require("./package.json").version')
-          if npm view "@risinghq/culqi@$version" version > /dev/null 2>&1; then
-            echo "@risinghq/culqi@$version is already on npm"
+          if npm view "$name@$version" version > /dev/null 2>&1; then
+            echo "$name@$version is already on npm"
           else
             npm publish
           fi
