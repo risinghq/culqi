@@ -4,10 +4,13 @@ import {
   isPaid,
   needsThreeDS,
   type Charge,
+  type ChargeInput,
   type Fetcher,
   type Order,
   type RefundReason,
 } from "@risinghq/culqi";
+
+import { authenticate } from "./three-ds";
 
 /**
  * Test cards from the integration docs. Culqi's integration environment
@@ -23,6 +26,9 @@ export const TEST_CARDS = {
   "contact-issuer": { number: "5400000000000005", month: "01", cvv: "492" },
   "incorrect-cvv": { number: "5400020000000003", month: "07", cvv: "203" },
   "3ds": { number: "4456530000001005", month: "07", cvv: "111" },
+  "3ds-challenge": { number: "4456530000001096", month: "07", cvv: "111" },
+  "3ds-rejected": { number: "4456530000001013", month: "07", cvv: "111" },
+  "3ds-timeout": { number: "4456530000001070", month: "07", cvv: "111" },
 } as const;
 
 export type TestCard = keyof typeof TEST_CARDS;
@@ -81,17 +87,24 @@ export interface ChargeOptions {
   card: TestCard | "yape";
   manualCapture: boolean;
   description?: string;
+  /** Used for the 3DS exchange, which the Culqi client does not cover. */
+  fetcher: Fetcher;
+  publicKey: string;
 }
 
 export interface ChargeResult {
   id: string | undefined;
-  status: "paid" | "authorized" | "needs_3ds" | "declined";
+  status: "paid" | "authorized" | "declined";
   amount: number;
   card: string;
   message?: string;
 }
 
-/** A test sale: token, then charge. A decline comes back as a result, not a throw. */
+/**
+ * A test sale: token, then charge. A card that needs 3-D Secure is
+ * authenticated and charged again. A decline comes back as a result, not a
+ * throw.
+ */
 export async function charge(
   culqi: Culqi,
   options: ChargeOptions,
@@ -112,16 +125,27 @@ export async function charge(
             expiration_year: "2030",
             email: TEST_EMAIL,
           });
-    const result = await culqi.charges.create({
+    const input: ChargeInput = {
       amount,
       currency_code: "PEN",
       email: TEST_EMAIL,
       source_id: token.id,
       description: options.description,
       capture: manualCapture ? false : undefined,
-    });
-    if (needsThreeDS(result)) {
-      return { id: undefined, status: "needs_3ds", amount, card };
+      antifraud_details: { device_finger_print_id: crypto.randomUUID() },
+    };
+    const first = await culqi.charges.create(input);
+    const result = needsThreeDS(first)
+      ? await chargeWithThreeDS(culqi, input, options)
+      : first;
+    if (typeof result === "string") {
+      return {
+        id: undefined,
+        status: "declined",
+        amount,
+        card,
+        message: result,
+      };
     }
     const paid = isPaid(result);
     return {
@@ -142,6 +166,32 @@ export async function charge(
     }
     throw error;
   }
+}
+
+/**
+ * Authenticates the token, then charges it again with the same fingerprint.
+ * Returns the reason as a string when the card cannot be authenticated.
+ */
+async function chargeWithThreeDS(
+  culqi: Culqi,
+  input: ChargeInput,
+  options: ChargeOptions,
+): Promise<Charge | string> {
+  const authentication = await authenticate({
+    fetcher: options.fetcher,
+    publicKey: options.publicKey,
+    tokenId: input.source_id,
+    amount: input.amount,
+    email: input.email,
+  });
+  if (authentication.status === "failed") {
+    return `3-D Secure failed: ${authentication.reason}`;
+  }
+  const second = await culqi.charges.create({
+    ...input,
+    authentication_3DS: authentication.parameters,
+  });
+  return needsThreeDS(second) ? "3-D Secure was asked for again" : second;
 }
 
 export function capture(culqi: Culqi, id: string): Promise<Charge> {

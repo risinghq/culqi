@@ -223,6 +223,8 @@ async function sandbox(
         card: card as TestCard | "yape",
         manualCapture: values.manual ?? false,
         description: values.description,
+        fetcher: ctx.fetcher ?? ((url, init) => fetch(url, init)),
+        publicKey: ctx.env.CULQI_PUBLIC_KEY ?? "",
       });
     }
     case "capture":

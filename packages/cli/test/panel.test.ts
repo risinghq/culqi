@@ -618,7 +618,7 @@ describe("culqi test environment", () => {
     });
   });
 
-  it("reports a decline, a 3DS challenge and a Yape sale as results", async () => {
+  it("reports a decline and a Yape sale as results", async () => {
     const cases = [
       {
         name: "decline",
@@ -628,17 +628,6 @@ describe("culqi test environment", () => {
           body: { object: "error", user_message: "Tarjeta robada" },
         },
         status: "declined",
-      },
-      {
-        name: "3ds",
-        args: ["--card", "3ds"],
-        charge: {
-          body: {
-            action_code: "REVIEW",
-            user_message: "El usuario necesita autenticarse",
-          },
-        },
-        status: "needs_3ds",
       },
       {
         name: "yape",

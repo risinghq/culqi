@@ -63,9 +63,14 @@ culqi sales --test                             # read the result back from the p
 ```
 
 `--card` picks a test card: `ok`, `credit`, `mastercard`, `stolen`, `lost`,
-`insufficient-funds`, `contact-issuer`, `incorrect-cvv`, `3ds`, or `yape`. A
-declined card prints `"status": "declined"` and exits 0. A card that needs 3-D
-Secure prints `needs_3ds`; the CLI cannot complete the challenge.
+`insufficient-funds`, `contact-issuer`, `incorrect-cvv`, `3ds`, `3ds-challenge`,
+`3ds-rejected`, `3ds-timeout`, or `yape`. A declined card prints
+`"status": "declined"` and exits 0.
+
+The `3ds` cards run 3-D Secure without a browser. `3ds` is frictionless,
+`3ds-challenge` goes through the issuer's one-time-code page (the test issuer
+prints the code and the CLI reads it), and `3ds-rejected` and `3ds-timeout` end
+as declined with the reason in `message`.
 
 A cash order cannot be paid in the test environment: its payment page does not
 exist there. The order stays `Pendiente`.
