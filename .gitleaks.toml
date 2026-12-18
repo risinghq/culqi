@@ -5,6 +5,6 @@ useDefault = true
 [[allowlists]]
 description = "fake Culqi keys in tests"
 paths = [
-  '''^packages/[^/]+/test/.*\.ts$''',
+  '''^(packages/[^/]+/)?test/.*\.ts$''',
   '''^(packages/[^/]+/)?README\.md$''',
 ]
