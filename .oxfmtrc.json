@@ -1,0 +1,9 @@
+{
+  "printWidth": 80,
+  "proseWrap": "always",
+  "trailingComma": "all",
+  "experimentalSortImports": {
+    "newlinesBetween": true
+  },
+  "ignorePatterns": ["bun.lock", "**/worker-configuration.d.ts"]
+}

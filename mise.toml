@@ -1,0 +1,4 @@
+[tools]
+bun = "1.4.5"
+gitleaks = "8.30.1"
+node = "26.15.0"
