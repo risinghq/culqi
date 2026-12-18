@@ -4,4 +4,7 @@ useDefault = true
 # Culqi's documented sample keys and the fake keys the tests use.
 [[allowlists]]
 description = "fake Culqi keys in tests"
-paths = ['''^packages/[^/]+/test/.*\.ts$''', '''^(packages/[^/]+/)?README\.md$''']
+paths = [
+  '''^packages/[^/]+/test/.*\.ts$''',
+  '''^(packages/[^/]+/)?README\.md$''',
+]
