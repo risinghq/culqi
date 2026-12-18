@@ -111,6 +111,8 @@ export interface ChargeInput {
     address_city?: string;
     country_code?: string;
     phone_number?: string;
+    /** The fingerprint Culqi3DS's `generateDevice()` returns. */
+    device_finger_print_id?: string;
   };
   authentication_3DS?: ThreeDS;
 }
