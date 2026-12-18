@@ -1,6 +1,6 @@
 {
   "name": "@risinghq/culqi",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Client for the Culqi payments API: charges, refunds, orders, subscriptions, links and the account statement. Runs on Node, Bun and Cloudflare Workers.",
   "license": "MIT",
   "repository": {
