@@ -1,13 +1,15 @@
 # @risinghq/culqi-cli
 
-A `culqi` command for agents. It reads the Culqi panel without a browser. It
-signs in with the panel account's email and password, the same login the panel
-page uses.
+A `culqi` command for agents. It works without a browser. It is private and not
+on npm. Run it from a checkout, or build one file with `bun run build:binary`.
 
-It only reads. To take payments, use [`@risinghq/culqi`](../culqi) with API
-keys.
+It does two things, with two credentials:
 
-## Sign in
+- **Read the panel** with the panel account's email and password, the same login
+  the panel page uses.
+- **Run test sales** with the test API keys.
+
+## Sign in to the panel
 
 Put the panel login in an ignored `.env`:
 
@@ -30,7 +32,7 @@ it exits with code 2 and says `culqi login`.
 If the panel asks for a one-time code, the CLI stops with the panel's challenge.
 It cannot answer one.
 
-## Commands
+## Read the panel
 
 | Command     | Reads                                             |
 | ----------- | ------------------------------------------------- |
@@ -45,6 +47,31 @@ It cannot answer one.
 Flags: `--from YYYY-MM-DD`, `--to YYYY-MM-DD` (Lima days),
 `--merchant NAME_OR_ID`, `--page N`, `--size 10|15|25|50|100`, `--test` for the
 test panel. Output is JSON.
+
+## Test a payment flow
+
+Set `CULQI_SECRET_KEY` and `CULQI_PUBLIC_KEY` to the **test** keys. A live key
+is refused.
+
+```sh
+culqi charge --amount 12.50                    # token + charge with a test card
+culqi charge --amount 12.50 --manual           # authorize only
+culqi capture chr_test_...                     # capture it
+culqi refund chr_test_... [--amount 5.00]
+culqi order --amount 15                        # a pending cash order (CIP)
+culqi sales --test                             # read the result back from the panel
+```
+
+`--card` picks a test card: `ok`, `credit`, `mastercard`, `stolen`, `lost`,
+`insufficient-funds`, `contact-issuer`, `incorrect-cvv`, `3ds`, or `yape`. A
+declined card prints `"status": "declined"` and exits 0. A card that needs 3-D
+Secure prints `needs_3ds`; the CLI cannot complete the challenge.
+
+A cash order cannot be paid in the test environment: its payment page does not
+exist there. The order stays `Pendiente`.
+
+Culqi has no product catalog. Payment links exist only on a CulqiLink merchant
+and are not available in the test environment.
 
 ## Boundary
 

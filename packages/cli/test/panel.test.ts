@@ -404,3 +404,185 @@ describe("culqi command", () => {
     expect(err.join("")).toContain("--size must be one of 10, 15, 25, 50, 100");
   });
 });
+
+describe("culqi test environment", () => {
+  const KEYS = {
+    CULQI_SECRET_KEY: "sk_test_fake",
+    CULQI_PUBLIC_KEY: "pk_test_fake",
+  };
+  const API = "api.culqi.com/v2";
+  const paid = {
+    id: "chr_test_1",
+    amount: 1000,
+    paid: false,
+    outcome: { type: "venta_exitosa" },
+  };
+
+  function setup(routes: Record<string, Handler>, env: Context["env"] = KEYS) {
+    const { fetcher, calls } = fakeServer({
+      "POST secure.culqi.com/v2/tokens": { body: { id: "tkn_test_1" } },
+      "POST secure.culqi.com/v2/tokens/yape": { body: { id: "ype_test_1" } },
+      ...routes,
+    });
+    const out: string[] = [];
+    const err: string[] = [];
+    const run = (...argv: string[]) =>
+      runCli(argv, {
+        env,
+        out: (t) => out.push(t),
+        err: (t) => err.push(t),
+        sessionPath: "/nonexistent/session.json",
+        fetcher,
+        now: () => NOW,
+      });
+    const result = () => JSON.parse(out.join(""));
+    return { run, calls, out, err, result };
+  }
+
+  it("walks a sale: charge, hold, capture, refund", async () => {
+    const { run, calls, out, result } = setup({
+      [`POST ${API}/charges`]: { body: paid },
+      [`POST ${API}/charges/chr_test_1/capture`]: {
+        body: { ...paid, paid: true },
+      },
+      [`GET ${API}/charges/chr_test_1`]: { body: paid },
+      [`POST ${API}/refunds`]: { body: { id: "ref_test_1", amount: 1000 } },
+    });
+
+    expect(await run("charge", "--amount", "10")).toBe(0);
+    expect(result()).toMatchObject({
+      id: "chr_test_1",
+      status: "paid",
+      amount: 1000,
+    });
+    expect(calls.at(-1)?.body).toMatchObject({
+      amount: 1000,
+      source_id: "tkn_test_1",
+    });
+    expect(calls.at(-1)?.body).not.toHaveProperty("capture");
+
+    out.length = 0;
+    expect(await run("charge", "--amount", "10", "--manual")).toBe(0);
+    expect(result().status).toBe("authorized");
+    expect(calls.at(-1)?.body).toMatchObject({ capture: false });
+
+    out.length = 0;
+    expect(await run("capture", "chr_test_1")).toBe(0);
+    expect(result().paid).toBe(true);
+
+    out.length = 0;
+    expect(await run("refund", "chr_test_1")).toBe(0);
+    expect(calls.at(-1)?.body).toMatchObject({
+      charge_id: "chr_test_1",
+      amount: 1000,
+      reason: "solicitud_comprador",
+    });
+  });
+
+  it("reports a decline, a 3DS challenge and a Yape sale as results", async () => {
+    const cases = [
+      {
+        name: "decline",
+        args: ["--card", "stolen"],
+        charge: {
+          status: 400,
+          body: { object: "error", user_message: "Tarjeta robada" },
+        },
+        status: "declined",
+      },
+      {
+        name: "3ds",
+        args: ["--card", "3ds"],
+        charge: {
+          body: {
+            action_code: "REVIEW",
+            user_message: "El usuario necesita autenticarse",
+          },
+        },
+        status: "needs_3ds",
+      },
+      {
+        name: "yape",
+        args: ["--card", "yape"],
+        charge: { body: paid },
+        status: "paid",
+      },
+    ];
+    await Promise.all(
+      cases.map(async (c) => {
+        const { run, result } = setup({ [`POST ${API}/charges`]: c.charge });
+        expect(await run("charge", "--amount", "5", ...c.args), c.name).toBe(0);
+        expect(result().status, c.name).toBe(c.status);
+      }),
+    );
+  });
+
+  it("creates a pending order that expires in the future", async () => {
+    const { run, calls, result } = setup({
+      [`POST ${API}/orders`]: { body: { id: "ord_test_1", state: "pending" } },
+    });
+    expect(await run("order", "--amount", "20")).toBe(0);
+    expect(result().id).toBe("ord_test_1");
+    expect(calls.at(-1)?.body).toMatchObject({
+      amount: 2000,
+      expiration_date: Math.floor(NOW / 1000) + 3600,
+    });
+  });
+
+  it("refuses to run without test keys or with a live key, and sends no request", async () => {
+    const cases = [
+      { name: "no keys", env: {}, message: "CULQI_SECRET_KEY" },
+      {
+        name: "live key",
+        env: {
+          CULQI_SECRET_KEY: "sk_live_fake",
+          CULQI_PUBLIC_KEY: "pk_live_fake",
+        },
+        message: "not a test key",
+      },
+    ];
+    await Promise.all(
+      cases.map(async (c) => {
+        const { run, calls, err } = setup({}, c.env);
+        expect(await run("charge", "--amount", "10"), c.name).toBe(2);
+        expect(err.join(""), c.name).toContain(c.message);
+        expect(calls, c.name).toHaveLength(0);
+      }),
+    );
+  });
+
+  it("rejects an unknown card, a missing amount and a missing charge id", async () => {
+    const cases = [
+      {
+        argv: ["charge", "--amount", "10", "--card", "gold"],
+        message: "--card must be one of",
+      },
+      { argv: ["charge"], message: "needs --amount" },
+      { argv: ["refund"], message: "CHARGE_ID" },
+    ];
+    await Promise.all(
+      cases.map(async (c) => {
+        const { run, err } = setup({});
+        expect(await run(...c.argv), c.argv.join(" ")).toBe(2);
+        expect(err.join(""), c.argv.join(" ")).toContain(c.message);
+      }),
+    );
+  });
+});
+
+describe("panel environment header", () => {
+  it("sends sandbox for the test environment and live otherwise", async () => {
+    const cases = [
+      ["test", "sandbox"],
+      ["live", "live"],
+    ] as const;
+    await Promise.all(
+      cases.map(async ([env, header]) => {
+        const { fetcher, calls } = fakePanel();
+        const { panel } = panelWith(fetcher, { env });
+        await panel.sales({ from: "2026-12-01", to: "2026-12-18" });
+        expect(calls[0]?.headers.get("x-culqi-env"), env).toBe(header);
+      }),
+    );
+  });
+});

@@ -1,6 +1,7 @@
 import {
   PANEL_API,
   PanelAuthError,
+  envHeader,
   errorMessage,
   signIn,
   tokenExpiry,
@@ -136,7 +137,7 @@ export class CulqiPanel {
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.session.accessToken}`,
       accept: "application/json",
-      "x-culqi-env": this.env,
+      "x-culqi-env": envHeader(this.env),
       "x-session-id": this.session.sessionId,
     };
     if (options.hierarchyId) {

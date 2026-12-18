@@ -18,7 +18,10 @@
       "name": "@risinghq/culqi-cli",
       "version": "0.0.1",
       "bin": {
-        "culqi": "dist/bin.js",
+        "culqi": "dist/bin.mjs",
+      },
+      "dependencies": {
+        "@risinghq/culqi": "workspace:*",
       },
     },
     "packages/culqi": {

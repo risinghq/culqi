@@ -24,6 +24,11 @@ export class PanelAuthError extends Error {
   }
 }
 
+/** The panel names its test side `sandbox`; `test` here is our flag's word. */
+export function envHeader(env: "live" | "test"): "live" | "sandbox" {
+  return env === "test" ? "sandbox" : "live";
+}
+
 interface ErrorItem {
   code?: number;
   message?: string;
@@ -64,7 +69,7 @@ export async function signIn(
     headers: {
       "content-type": "application/json",
       accept: "application/json",
-      "x-culqi-env": env,
+      "x-culqi-env": envHeader(env),
     },
     body: JSON.stringify({ email, password, rememberMe: false }),
   });

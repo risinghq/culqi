@@ -2,13 +2,10 @@
 
 Two packages for Culqi, in one bun workspace.
 
-| Package               | Directory        | What it is                                                                                                                                                             |
-| --------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@risinghq/culqi`     | `packages/culqi` | The payments client. It uses the public API with a secret key.                                                                                                         |
-| `@risinghq/culqi-cli` | `packages/cli`   | The `culqi` command. It reads the panel (sales, deposits, disputes, payment links, merchants) with the panel's email and password. It needs no API key and no browser. |
-
-The two do not depend on each other. The API keys are for taking payments. The
-panel login is for reading the account.
+| Package               | Directory        | What it is                                                                                                                                                                                                                    |
+| --------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@risinghq/culqi`     | `packages/culqi` | The payments client for the public API. It is on npm.                                                                                                                                                                         |
+| `@risinghq/culqi-cli` | `packages/cli`   | The `culqi` command. It reads the panel with the panel's email and password, and runs test sales with the test keys. It needs no browser. It is private: it is not on npm, and it uses `@risinghq/culqi` from this workspace. |
 
 ## Develop
 
@@ -19,11 +16,11 @@ bun run check   # secrets, lint, types, tests, build
 
 ## Release
 
-A release starts only when a consumer needs it. Tag the commit and push the tag.
-The tag names the package and must equal its `package.json` version:
+A release starts only when a consumer needs it. Only `@risinghq/culqi` goes to
+npm. Tag the commit `culqi-vX.Y.Z`, equal to its `package.json` version, and
+push the tag. `.github/workflows/release.yml` runs `bun run check` and publishes
+through npm's trusted publisher.
 
-- `culqi-vX.Y.Z` publishes `@risinghq/culqi`.
-- `cli-vX.Y.Z` publishes `@risinghq/culqi-cli`.
-
-`.github/workflows/release.yml` runs `bun run check` and publishes through npm's
-trusted publisher.
+The CLI runs from a checkout (`bun packages/cli/src/bin.ts`) or as one file:
+`bun run --filter @risinghq/culqi-cli build:binary` writes
+`packages/cli/dist/culqi`.

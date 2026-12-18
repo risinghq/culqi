@@ -3,9 +3,20 @@ import { parseArgs } from "node:util";
 import { PanelAuthError, signIn, type PanelSession } from "./auth";
 import { CulqiPanel, PanelError } from "./client";
 import type { Fetcher } from "./http";
+import {
+  SandboxError,
+  TEST_CARD_NAMES,
+  capture,
+  charge,
+  createOrder,
+  openSandbox,
+  refund,
+  toCents,
+  type TestCard,
+} from "./sandbox";
 import { clearSession, loadSession, saveSession } from "./session";
 
-const USAGE = `culqi: read culqipanel from the terminal, no browser.
+const USAGE = `culqi: culqipanel and the Culqi test environment from the terminal, no browser.
 
   culqi login                 sign in with CULQI_USER and CULQI_PWD
   culqi logout                forget the saved session
@@ -19,7 +30,22 @@ const USAGE = `culqi: read culqipanel from the terminal, no browser.
   culqi get PATH              raw panel GET, for example /user/me
   culqi post PATH [JSON]      raw panel POST
 
+Test environment (needs CULQI_SECRET_KEY and CULQI_PUBLIC_KEY, test keys only):
+  culqi charge --amount 12.50 [--card NAME] [--manual]
+                              a test sale: token, then charge
+  culqi capture CHARGE_ID     capture a charge made with --manual
+  culqi refund CHARGE_ID      refund it ([--amount 5.00] [--reason ...])
+  culqi order --amount 15 [--description TEXT]
+                              a pending cash (CIP) order
+
+Then read the result back with: culqi sales --test
+
 Options:
+  --card NAME         ${TEST_CARD_NAMES.join(", ")}, or yape (default: ok)
+  --manual            authorize only; capture later
+  --amount SOLES      for charge, refund and order
+  --reason TEXT       refund: duplicado, fraudulento, solicitud_comprador
+  --description TEXT  charge and order
   --from YYYY-MM-DD   first day, Lima time (default: 30 days ago)
   --to YYYY-MM-DD     last day, Lima time (default: today)
   --merchant TEXT     only merchants whose name or id contains TEXT
@@ -65,6 +91,11 @@ function parse(argv: string[]) {
       size: { type: "string" },
       period: { type: "string" },
       test: { type: "boolean" },
+      amount: { type: "string" },
+      card: { type: "string" },
+      manual: { type: "boolean" },
+      reason: { type: "string" },
+      description: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
@@ -152,6 +183,58 @@ async function login(ctx: Context) {
   return { signedInAs: me.email, name: `${me.firstName} ${me.lastName}` };
 }
 
+/** The commands that use the test keys instead of the panel session. */
+async function sandbox(
+  name: string,
+  positionals: string[],
+  values: ReturnType<typeof parse>["values"],
+  ctx: Context,
+  now: number,
+): Promise<unknown> {
+  const culqi = openSandbox({ env: ctx.env, fetcher: ctx.fetcher });
+  const amount = () => {
+    if (!values.amount) throw new UsageError(`culqi ${name} needs --amount`);
+    return toCents(values.amount);
+  };
+  const id = () => {
+    if (!positionals[0])
+      throw new UsageError(`culqi ${name} needs a CHARGE_ID`);
+    return positionals[0];
+  };
+  switch (name) {
+    case "charge": {
+      const card = values.card ?? "ok";
+      if (card !== "yape" && !TEST_CARD_NAMES.includes(card as TestCard)) {
+        throw new UsageError(
+          `--card must be one of ${TEST_CARD_NAMES.join(", ")}, yape`,
+        );
+      }
+      return charge(culqi, {
+        amount: amount(),
+        card: card as TestCard | "yape",
+        manualCapture: values.manual ?? false,
+        description: values.description,
+      });
+    }
+    case "capture":
+      return capture(culqi, id());
+    case "refund":
+      return refund(
+        culqi,
+        id(),
+        values.amount ? toCents(values.amount) : undefined,
+        values.reason,
+      );
+    default:
+      return createOrder(
+        culqi,
+        amount(),
+        values.description ?? "culqi cli test order",
+        now,
+      );
+  }
+}
+
 async function command(
   name: string,
   positionals: string[],
@@ -165,6 +248,9 @@ async function command(
   }
 
   const now = (ctx.now ?? Date.now)();
+  if (["charge", "capture", "refund", "order"].includes(name)) {
+    return sandbox(name, positionals, values, ctx, now);
+  }
   const panel = await openPanel(ctx, values.test ? "test" : "live");
   const period = {
     from: requireDay("from", values.from ?? limaDay(now - 30 * DAY)),
@@ -234,7 +320,7 @@ export async function runCli(argv: string[], ctx: Context): Promise<number> {
     ctx.out(`${JSON.stringify(result, null, 2)}\n`);
     return 0;
   } catch (error) {
-    if (error instanceof UsageError) {
+    if (error instanceof UsageError || error instanceof SandboxError) {
       ctx.err(`${error.message}\n`);
       return 2;
     }
