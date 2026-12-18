@@ -82,7 +82,7 @@ export class Culqi {
     this.plans = new Plans(this.http, sealed);
     this.subscriptions = new Subscriptions(this.http, sealed);
     this.orders = new Orders(this.http, sealed);
-    this.links = new Links(this.http, sealed);
+    this.links = new Links(this.http.withProduct("link"), sealed);
     this.events = new Events(this.http);
     this.balance = new Balance(this.http);
   }

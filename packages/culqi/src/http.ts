@@ -30,6 +30,8 @@ export interface TransportConfig {
   fetcher: Fetcher;
   timeoutMs: number;
   encryption: EncryptionKey | undefined;
+  /** Sent as `x-culqi-product`. Links answer "Ruta inválida" without `link`. */
+  product?: string;
 }
 
 function queryString(query: Query | undefined): string {
@@ -56,6 +58,11 @@ async function readBody(response: Response): Promise<unknown> {
 export class Transport {
   constructor(private readonly config: TransportConfig) {}
 
+  /** The same transport, tagged with a Culqi product for every call. */
+  withProduct(product: string): Transport {
+    return new Transport({ ...this.config, product });
+  }
+
   async send<T>(request: Request): Promise<T> {
     const { config } = this;
     const key = request.key === "public" ? config.publicKey : config.secretKey;
@@ -65,6 +72,7 @@ export class Transport {
       authorization: `Bearer ${key}`,
       accept: "application/json",
     };
+    if (config.product) headers["x-culqi-product"] = config.product;
     let body: unknown = request.body;
     if (request.encrypt && body !== undefined) {
       if (!config.encryption) {

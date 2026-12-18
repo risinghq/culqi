@@ -79,6 +79,21 @@ describe("requests", () => {
     expect(() => new Culqi({ secretKey: "pk_test_abc" })).toThrow("sk_test_");
   });
 
+  it("marks link calls with the link product and no other resource", async () => {
+    const fake = fakeCulqi({
+      "GET api.culqi.com/v2/links": { body: { data: [], paging: {} } },
+      "GET api.culqi.com/v2/charges": { body: { data: [], paging: {} } },
+    });
+    const culqi = fake.culqi();
+    await culqi.links.list();
+    await culqi.charges.list();
+
+    const products = fake.calls.map((call) =>
+      call.headers.get("x-culqi-product"),
+    );
+    expect(products).toEqual(["link", null]);
+  });
+
   it("drops undefined query values and sends the rest", async () => {
     const fake = fakeCulqi({
       "GET api.culqi.com/v2/charges": { body: { data: [], paging: {} } },
