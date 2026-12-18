@@ -455,6 +455,40 @@ describe("webhooks", () => {
     });
   });
 
+  it("points a webhook at a new URL, but not one that has a login", async () => {
+    const { fetcher, calls } = fakePanel({
+      [`POST ${PANEL}/development/webhook/merchant-events`]: ok([
+        row,
+        { ...row, id: "78", loginActive: true },
+      ]),
+      [`PATCH ${PANEL}/development/webhook`]: ok({ message: "actualizado" }),
+    });
+    const { panel } = panelWith(fetcher);
+
+    await panel.updateWebhook("77", "https://example.com/new");
+    expect(calls.at(-1)).toMatchObject({
+      method: "PATCH",
+      body: {
+        id: "77",
+        merchantId: "200000000116951",
+        resourceCode: "charge",
+        actionCode: "creation",
+        result: "succeeded",
+        url: "https://example.com/new",
+        productType: "link",
+        authentication: { enabled: false },
+      },
+    });
+
+    const before = calls.length;
+    await expect(
+      panel.updateWebhook("78", "https://example.com/new"),
+    ).rejects.toThrow("has a login");
+    expect(calls.slice(before).some((call) => call.method === "PATCH")).toBe(
+      false,
+    );
+  });
+
   it("refuses an event name the panel would not read and a missing id", async () => {
     const { fetcher } = fakePanel({
       [`POST ${PANEL}/development/webhook/merchant-events`]: ok([row]),

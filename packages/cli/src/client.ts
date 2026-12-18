@@ -677,7 +677,40 @@ export class CulqiPanel {
     });
   }
 
-  /** Points one event of one merchant at a URL. The panel allows one URL per event. */
+  /**
+   * Points the webhook with this id at a new URL. The panel does not show a
+   * stored login, so an authenticated webhook is removed and added again
+   * instead of updated: an update would drop its login.
+   */
+  async updateWebhook(id: string, url: string): Promise<unknown> {
+    const rows = await this.webhooks();
+    const row = rows.find((candidate) => candidate.id === id);
+    if (!row) throw new PanelError(404, `No webhook has the id ${id}.`);
+    if (row.loginActive) {
+      throw new PanelError(
+        400,
+        `Webhook ${id} has a login. Remove it and add it again with the new URL.`,
+      );
+    }
+    const { hierarchyId } = await this.scope([row.merchantId]);
+    const [resourceCode, actionCode, result] = splitEvent(row.eventType);
+    return this.request("PATCH", "/development/webhook", {
+      hierarchyId,
+      body: {
+        id,
+        merchantParent: hierarchyId,
+        merchantId: row.merchantId,
+        resourceCode,
+        actionCode,
+        result,
+        url,
+        productType: row.productType,
+        authentication: { enabled: false },
+      },
+    });
+  }
+
+  /** Points one event of one merchant at a URL. Adding the same event again makes a second webhook. */
   async createWebhook(options: WebhookInput): Promise<unknown> {
     const { hierarchyId, merchantIds } = await this.scope([options.merchantId]);
     const [resourceCode, actionCode, result] = splitEvent(options.event);

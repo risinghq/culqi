@@ -43,6 +43,7 @@ const USAGE = `culqi: culqipanel and the Culqi test environment from the termina
   culqi webhooks events       the events a webhook can listen to
   culqi webhooks add EVENT URL --merchant TEXT
                               send EVENT (charge.creation.succeeded) to URL
+  culqi webhooks set ID URL   point a webhook without a login at a new URL
   culqi webhooks remove ID    delete a webhook (the id comes from the list)
   culqi get PATH              raw panel GET, for example /user/me
   culqi post PATH [JSON]      raw panel POST
@@ -288,6 +289,12 @@ async function webhooks(
         );
       }
       return panel.createWebhook({ merchantId, event: first, url: second });
+    }
+    case "set": {
+      if (!first || !second) {
+        throw new UsageError("culqi webhooks set ID URL");
+      }
+      return panel.updateWebhook(first, second);
     }
     case "remove": {
       if (!first) throw new UsageError("culqi webhooks remove ID");

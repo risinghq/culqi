@@ -103,9 +103,10 @@ concept or amount, so make a new link for those.
 
 ## Webhooks, API keys and logs
 
-`culqi webhooks` lists, adds and removes webhooks. `culqi keys` shows public
-keys and masked secret keys. `culqi logs` shows what the keys received. The CLI
-never renews a key.
+`culqi webhooks` lists, adds, repoints (`set ID URL`) and removes webhooks.
+Adding an event twice makes two webhooks. `culqi keys` shows public keys and
+masked secret keys. `culqi logs` shows what the keys received. The CLI never
+renews a key.
 
 ## Boundary
 
