@@ -45,6 +45,58 @@ export class PanelError extends Error {
   }
 }
 
+export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export interface CallOptions {
+  body?: unknown;
+  /** Query string values; `undefined` ones are dropped. */
+  query?: Record<string, string | undefined>;
+  /** The organization the call acts for (`Merchant-Hierarchy-ID`). */
+  hierarchyId?: string;
+}
+
+export interface WebhookRow {
+  id: string;
+  /** `resource.action.result`, for example `charge.creation.succeeded`. */
+  eventType: string;
+  url: string;
+  merchantId: string;
+  productType: string;
+  loginActive: boolean;
+  apiVersion: string;
+}
+
+export interface WebhookInput {
+  merchantId: string;
+  event: string;
+  url: string;
+  /** Basic credentials Culqi sends with each call: user 4 to 20 characters, password 6 to 20. */
+  authentication?: { username: string; password: string };
+}
+
+function splitEvent(event: string): [string, string, string] {
+  const parts = event.split(".");
+  const [resource, action, result] = parts;
+  if (parts.length !== 3 || !resource || !action || !result) {
+    throw new PanelError(
+      400,
+      `Event "${event}" must look like charge.creation.succeeded.`,
+    );
+  }
+  return [resource, action, result];
+}
+
+/** Only CulqiOnline and CulqiLink merchants have webhooks. */
+function webhookProduct(merchant: PanelMerchant | undefined): string {
+  const names = merchant?.products.map((product) => product.name) ?? [];
+  if (names.includes("CulqiOnline")) return "online";
+  if (names.includes("CulqiLink")) return "link";
+  throw new PanelError(
+    400,
+    "Webhooks exist only for CulqiOnline and CulqiLink merchants.",
+  );
+}
+
 export interface Period {
   /** First day, `YYYY-MM-DD`, Lima time. */
   from: string;
@@ -130,9 +182,9 @@ export class CulqiPanel {
   }
 
   private send(
-    method: "GET" | "POST",
+    method: Method,
     path: string,
-    options: { body?: unknown; hierarchyId?: string },
+    options: CallOptions,
   ): Promise<Response> {
     const headers: Record<string, string> = {
       authorization: `Bearer ${this.session.accessToken}`,
@@ -146,7 +198,12 @@ export class CulqiPanel {
     if (options.body !== undefined) {
       headers["content-type"] = "application/json";
     }
-    return this.fetcher(`${PANEL_API}${path}`, {
+    const query = new URLSearchParams(
+      Object.entries(options.query ?? {}).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined,
+      ),
+    ).toString();
+    return this.fetcher(`${PANEL_API}${path}${query ? `?${query}` : ""}`, {
       method,
       headers,
       body:
@@ -160,9 +217,9 @@ export class CulqiPanel {
    * fresher token in `meta.accessToken`; the session keeps it.
    */
   async request<T>(
-    method: "GET" | "POST",
+    method: Method,
     path: string,
-    options: { body?: unknown; hierarchyId?: string } = {},
+    options: CallOptions = {},
   ): Promise<T> {
     if (this.expired()) await this.signInAgain();
     let response = await this.send(method, path, options);
@@ -311,6 +368,71 @@ export class CulqiPanel {
         endDate: new Date(this.now()).toISOString(),
         publicKeys,
         merchantIds,
+      },
+    });
+  }
+
+  /** Webhooks set up for the merchants, with the id each delete needs. */
+  async webhooks(
+    options: { merchantIds?: string[] } = {},
+  ): Promise<WebhookRow[]> {
+    const { hierarchyId, merchantIds } = await this.scope(options.merchantIds);
+    return this.request("POST", "/development/webhook/merchant-events", {
+      hierarchyId,
+      body: { merchantIds, apiVersion: "2.0" },
+    });
+  }
+
+  /** The events a merchant's webhook can listen to, such as `charge.creation.succeeded`. */
+  async webhookEvents(merchantId: string): Promise<unknown> {
+    const { hierarchyId } = await this.scope([merchantId]);
+    return this.request("POST", "/development/webhook/events", {
+      hierarchyId,
+      body: { apiVersion: "2.0", merchantId },
+    });
+  }
+
+  /** Points one event of one merchant at a URL. The panel allows one URL per event. */
+  async createWebhook(options: WebhookInput): Promise<unknown> {
+    const { hierarchyId, merchantIds } = await this.scope([options.merchantId]);
+    const [resourceCode, actionCode, result] = splitEvent(options.event);
+    const merchantId = merchantIds[0] ?? options.merchantId;
+    const merchant = (await this.merchants()).find(
+      (candidate) => candidate.merchantId === merchantId,
+    );
+    return this.request("POST", "/development/webhook", {
+      hierarchyId,
+      body: {
+        merchantParent: hierarchyId,
+        merchantId,
+        resourceCode,
+        actionCode,
+        result,
+        url: options.url,
+        productType: webhookProduct(merchant),
+        authentication: options.authentication
+          ? { enabled: true, ...options.authentication }
+          : { enabled: false },
+      },
+    });
+  }
+
+  /** Removes the webhook with the id `webhooks()` returned. */
+  async deleteWebhook(id: string): Promise<unknown> {
+    const rows = await this.webhooks();
+    const row = rows.find((candidate) => candidate.id === id);
+    if (!row) throw new PanelError(404, `No webhook has the id ${id}.`);
+    const { hierarchyId } = await this.scope([row.merchantId]);
+    const [resourceCode, actionCode, result] = splitEvent(row.eventType);
+    return this.request("DELETE", "/development/webhook", {
+      hierarchyId,
+      query: {
+        id,
+        merchantId: row.merchantId,
+        resourceCode,
+        actionCode,
+        result,
+        productType: row.productType,
       },
     });
   }

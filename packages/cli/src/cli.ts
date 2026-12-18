@@ -27,6 +27,11 @@ const USAGE = `culqi: culqipanel and the Culqi test environment from the termina
   culqi disputes              disputes in a period
   culqi links                 payment links
   culqi summary               the Resumen charts
+  culqi webhooks              webhooks set up for the merchants
+  culqi webhooks events       the events a webhook can listen to
+  culqi webhooks add EVENT URL --merchant TEXT
+                              send EVENT (charge.creation.succeeded) to URL
+  culqi webhooks remove ID    delete a webhook (the id comes from the list)
   culqi get PATH              raw panel GET, for example /user/me
   culqi post PATH [JSON]      raw panel POST
 
@@ -235,6 +240,43 @@ async function sandbox(
   }
 }
 
+async function webhooks(
+  panel: CulqiPanel,
+  positionals: string[],
+  only: string[] | undefined,
+): Promise<unknown> {
+  const [action, first, second] = positionals;
+  switch (action) {
+    case undefined:
+      return panel.webhooks({ merchantIds: only });
+    case "events": {
+      const merchantId = only?.[0] ?? (await panel.merchants())[0]?.merchantId;
+      if (!merchantId) throw new UsageError("No merchant to list events for.");
+      return panel.webhookEvents(merchantId);
+    }
+    case "add": {
+      if (!first || !second) {
+        throw new UsageError(
+          "culqi webhooks add EVENT URL [--merchant TEXT] (EVENT looks like charge.creation.succeeded)",
+        );
+      }
+      const merchantId = only?.[0];
+      if (!merchantId || only.length > 1) {
+        throw new UsageError(
+          "culqi webhooks add needs --merchant for exactly one merchant.",
+        );
+      }
+      return panel.createWebhook({ merchantId, event: first, url: second });
+    }
+    case "remove": {
+      if (!first) throw new UsageError("culqi webhooks remove ID");
+      return panel.deleteWebhook(first);
+    }
+    default:
+      throw new UsageError(`Unknown webhooks command "${action}"`);
+  }
+}
+
 async function command(
   name: string,
   positionals: string[],
@@ -288,6 +330,8 @@ async function command(
         period: values.period,
         merchantIds: await ids(),
       });
+    case "webhooks":
+      return webhooks(panel, positionals, await ids());
     case "get":
     case "post": {
       const path = positionals[0];

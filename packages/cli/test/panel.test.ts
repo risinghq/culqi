@@ -405,6 +405,72 @@ describe("culqi command", () => {
   });
 });
 
+describe("webhooks", () => {
+  const row = {
+    id: "77",
+    eventType: "charge.creation.succeeded",
+    url: "https://example.com/hook",
+    merchantId: "200000000116951",
+    productType: "link",
+    loginActive: false,
+    apiVersion: "2.0",
+  };
+
+  it("adds a webhook for one merchant and removes it by id", async () => {
+    const { fetcher, calls } = fakePanel({
+      [`POST ${PANEL}/development/webhook/merchant-events`]: ok([row]),
+      [`POST ${PANEL}/development/webhook`]: ok({ message: "creado" }),
+      [`DELETE ${PANEL}/development/webhook`]: ok({ message: "eliminado" }),
+    });
+    const { panel } = panelWith(fetcher);
+
+    await panel.createWebhook({
+      merchantId: "200000000116951",
+      event: "charge.creation.succeeded",
+      url: "https://example.com/hook",
+    });
+    expect(calls.at(-1)?.body).toEqual({
+      merchantParent: "99251",
+      merchantId: "200000000116951",
+      resourceCode: "charge",
+      actionCode: "creation",
+      result: "succeeded",
+      url: "https://example.com/hook",
+      productType: "link",
+      authentication: { enabled: false },
+    });
+
+    await panel.deleteWebhook("77");
+    const removal = calls.at(-1);
+    expect(removal?.method).toBe("DELETE");
+    expect(Object.fromEntries(removal?.url.searchParams ?? [])).toEqual({
+      id: "77",
+      merchantId: "200000000116951",
+      resourceCode: "charge",
+      actionCode: "creation",
+      result: "succeeded",
+      productType: "link",
+    });
+  });
+
+  it("refuses an event name the panel would not read and a missing id", async () => {
+    const { fetcher } = fakePanel({
+      [`POST ${PANEL}/development/webhook/merchant-events`]: ok([row]),
+    });
+    const { panel } = panelWith(fetcher);
+    await expect(
+      panel.createWebhook({
+        merchantId: "200000000116951",
+        event: "charge",
+        url: "https://example.com/hook",
+      }),
+    ).rejects.toThrow("must look like charge.creation.succeeded");
+    await expect(panel.deleteWebhook("1")).rejects.toThrow(
+      "No webhook has the id 1",
+    );
+  });
+});
+
 describe("culqi test environment", () => {
   const KEYS = {
     CULQI_SECRET_KEY: "sk_test_fake",
